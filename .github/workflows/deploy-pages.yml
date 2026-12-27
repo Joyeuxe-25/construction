@@ -19,9 +19,61 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
+
+      - name: Stage and verify frontend artifact
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/smart-construction-pages"
+          mkdir -p "$stage"
+          cp -a frontend/. "$stage/"
+          test -f "$stage/index.html"
+          test -f "$stage/login.html"
+          test -f "$stage/.nojekyll"
+          test ! -e "$stage/README.md"
+          python - "$stage" <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          import sys
+          from urllib.parse import urlparse
+
+          root = Path(sys.argv[1]).resolve()
+
+          class LocalAssets(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.paths = []
+
+              def handle_starttag(self, tag, attrs):
+                  for key, value in attrs:
+                      if key not in {"href", "src"} or not value:
+                          continue
+                      parsed = urlparse(value)
+                      if parsed.scheme or parsed.netloc or value.startswith(("#", "data:")):
+                          continue
+                      self.paths.append(value.split("?", 1)[0].split("#", 1)[0])
+
+          for page in sorted(root.rglob("*.html")):
+              parser = LocalAssets()
+              parser.feed(page.read_text(encoding="utf-8"))
+              for asset in parser.paths:
+                  if not asset:
+                      continue
+                  target = (page.parent / asset).resolve()
+                  if root not in target.parents and target != root:
+                      raise SystemExit(f"Asset escapes artifact root: {page.relative_to(root)} -> {asset}")
+                  if not target.exists():
+                      raise SystemExit(f"Missing local asset: {page.relative_to(root)} -> {asset}")
+
+          index = (root / "index.html").read_text(encoding="utf-8").lower()
+          if "readme" in index:
+              raise SystemExit("index.html unexpectedly contains a README fallback")
+          print(f"Verified {len(list(root.rglob('*.html')))} HTML pages and local references in {root}")
+          PY
+
       - name: Set deployed API URL when configured
         env:
           SMART_CONSTRUCTION_API_URL: ${{ vars.SMART_CONSTRUCTION_API_URL }}
@@ -31,7 +83,7 @@ jobs:
           import os
           from pathlib import Path
           import re
-          path = Path("frontend/assets/js/api-config.js")
+          path = Path(os.environ["RUNNER_TEMP"]) / "smart-construction-pages/assets/js/api-config.js"
           source = path.read_text(encoding="utf-8")
           url = os.environ["SMART_CONSTRUCTION_API_URL"].rstrip("/") + "/"
           if not url.startswith("https://") or not url.endswith("/api/v1/"):
@@ -42,10 +94,12 @@ jobs:
           path.write_text(source, encoding="utf-8")
           PY
           fi
+
       - name: Upload frontend directory
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
-          path: frontend
+          path: ${{ runner.temp }}/smart-construction-pages
+          include-hidden-files: true
 
   deploy:
     environment:
@@ -56,4 +110,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
