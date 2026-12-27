@@ -1,0 +1,59 @@
+name: Deploy Smart Construction frontend
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Set deployed API URL when configured
+        env:
+          SMART_CONSTRUCTION_API_URL: ${{ vars.SMART_CONSTRUCTION_API_URL }}
+        run: |
+          if [ -n "$SMART_CONSTRUCTION_API_URL" ]; then
+            python - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          path = Path("frontend/assets/js/api-config.js")
+          source = path.read_text(encoding="utf-8")
+          url = os.environ["SMART_CONSTRUCTION_API_URL"].rstrip("/") + "/"
+          if not url.startswith("https://") or not url.endswith("/api/v1/"):
+              raise SystemExit("SMART_CONSTRUCTION_API_URL must be an HTTPS URL ending in /api/v1/")
+          source, count = re.subn(r'const PRODUCTION_API_BASE_URL = "";', f'const PRODUCTION_API_BASE_URL = "{url}";', source, count=1)
+          if count != 1:
+              raise SystemExit("Could not set production API URL in api-config.js")
+          path.write_text(source, encoding="utf-8")
+          PY
+          fi
+      - name: Upload frontend directory
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
