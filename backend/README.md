@@ -8,7 +8,7 @@ Backend-only Django REST API. The default local database is SQLite at `backend/d
 
 ## Requirements and setup
 
-- Python 3.11 or newer
+- Python 3.12 (also pinned for the Vercel runtime)
 - No database server is required for local development
 
 From `backend/` in PowerShell:
@@ -27,7 +27,7 @@ Set a unique `DJANGO_SECRET_KEY` and `DJANGO_DEBUG=False`, then configure allowe
 
 ## Vercel deployment (backend only)
 
-Connect the existing `Joyeuxe-25/construction` repository to one Vercel project and set **Root Directory** to `backend`. Do not create one project per Django app. Vercel's Python framework preset detects Django from `manage.py` and loads the configured WSGI application; `pyproject.toml` pins Python 3.12 and declares `config.wsgi:application`. The `vercel.json` function settings exclude tests and local virtual environments. Vercel automatically collects Django static files because `STATIC_ROOT` is configured. The sibling `frontend/` and GitHub Pages workflow are outside this project root.
+Connect the existing `Joyeuxe-25/construction` repository to one Vercel project and set **Root Directory** to `backend`. Do not create one project per Django app. Vercel's Python framework preset detects Django from `manage.py` and loads the configured WSGI application; `pyproject.toml` pins Python 3.12, is the single source of Python dependency versions, and declares `config.wsgi:application`. `requirements.txt` points pip at that same project metadata rather than maintaining a second dependency list. The `vercel.json` function settings include the generated SQLite schema and exclude tests and local virtual environments. The build hook runs `collectstatic` and prepares the empty SQLite schema. Vercel also performs its normal Django static collection. The sibling `frontend/` and GitHub Pages workflow are outside this project root.
 
 Set these Vercel environment variables before deploying:
 
@@ -40,7 +40,7 @@ Set these Vercel environment variables before deploying:
 - `EMAIL_BACKEND`, `DEFAULT_FROM_EMAIL`, and the `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_TLS`, `EMAIL_USE_SSL`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` variables if real SMTP delivery is configured. The default console email backend is not a hosted delivery service.
 - `INVITATION_ACCEPT_URL` and `COMPANY_INVITATION_EXPIRY_DAYS` as needed.
 
-The initial Vercel build runs `build.py` to create an empty, migrated `vercel.sqlite3` schema snapshot. `config/wsgi.py` copies it into `/tmp` so the SQLite API can be smoke-tested with writable instance-local storage. `.vercelignore` excludes the local `db.sqlite3`, its sidecars, environment files and local media from the deployment; the local database is not removed or modified. Vercel Functions have ephemeral, per-instance filesystems: writes can disappear on cold start/redeployment and instances do not share SQLite changes. Do not enter or retain real construction-company records in this deployment. A managed PostgreSQL database is required before operational use.
+The initial Vercel build runs `build.py` to collect static assets and create an empty, migrated `vercel.sqlite3` schema snapshot. `config/wsgi.py` copies it into temporary storage so the SQLite API can be smoke-tested with writable instance-local storage. `.vercelignore` excludes the local `db.sqlite3`, its sidecars, environment files and local media from the deployment; the local database is not removed or modified. Vercel Functions have ephemeral, per-instance filesystems: writes can disappear on cold start/redeployment and instances do not share SQLite changes. Do not enter or retain real construction-company records in this deployment. A managed PostgreSQL database is required before operational use.
 
 For a future PostgreSQL deployment, `DATABASE_URL` takes precedence over SQLite and is parsed by Django settings. Installations include the `psycopg` binary adapter. Configure a provider URL only after provisioning the database; run migrations against that database deliberately (not against the local SQLite file). Uploaded profile pictures and company logos currently use Django's filesystem storage under `MEDIA_ROOT`; those uploads are also ephemeral on Vercel. Configure durable object storage before relying on uploaded files.
 
