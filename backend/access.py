@@ -16,3 +16,11 @@ def scoped_sites(user):
         admin_companies=active_memberships(user).filter(role="COMPANY_ADMIN").values("company_id")
         qs=qs.filter(Q(id__in=assigned_site_ids(user))|Q(company_id__in=admin_companies))
     return qs.distinct()
+
+def scoped_sites_for_roles(user,roles):
+    """Active sites a user administers or is assigned to with one of the requested roles."""
+    from sites.models import ConstructionSite
+    if user.is_superuser:return ConstructionSite.objects.filter(company__status="ACTIVE")
+    admins=active_memberships(user).filter(role="COMPANY_ADMIN").values("company_id")
+    assignments=SiteAssignment.objects.filter(user=user,status="ACTIVE",site_role__in=roles,company__status="ACTIVE",construction_site__status__in=["PLANNED","ACTIVE","ON_HOLD"]).values("construction_site_id")
+    return ConstructionSite.objects.filter(company__status="ACTIVE",status__in=["PLANNED","ACTIVE","ON_HOLD"]).filter(Q(company_id__in=admins)|Q(pk__in=assignments)).distinct()

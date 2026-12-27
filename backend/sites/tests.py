@@ -22,3 +22,16 @@ class SiteIsolationTests(APITestCase):
         self.client.force_authenticate(supervisor);res=self.client.get("/api/v1/sites/");self.assertEqual([x["id"] for x in res.data["results"]],[self.sa.id])
     def test_new_site_assignment_notifies_assignee(self):
         target=User.objects.create_user(email="assigned@test.rw",password="Password-897!a");CompanyMembership.objects.create(user=target,company=self.ca,role="SITE_ENGINEER");self.client.force_authenticate(self.admin);res=self.client.post("/api/v1/site-assignments/",{"user":target.pk,"company":self.ca.pk,"construction_site":self.sa.pk,"site_role":"SITE_ENGINEER","status":"ACTIVE"},format="json");self.assertEqual(res.status_code,201);self.assertEqual(Notification.objects.filter(recipient=target,notification_type="SITE_ASSIGNMENT").count(),1)
+
+    def test_site_assignment_mine_is_limited_to_current_user(self):
+        self.client.force_authenticate(self.engineer)
+        response=self.client.get("/api/v1/site-assignments/mine/")
+        self.assertEqual(response.status_code,200)
+        self.assertEqual({row["construction_site"] for row in response.data},{self.sa.pk,self.sb.pk})
+        self.assertTrue(all(row["user"]==self.engineer.pk for row in response.data))
+
+    def test_admin_can_create_site_without_optional_project_code(self):
+        self.client.force_authenticate(self.admin)
+        response=self.client.post("/api/v1/sites/",{"company":self.ca.pk,"site_name":"No project code"},format="json")
+        self.assertEqual(response.status_code,201,response.data)
+        self.assertEqual(response.data["project_code"],"")

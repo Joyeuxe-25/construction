@@ -1,4 +1,6 @@
 from rest_framework import viewsets,permissions
+from rest_framework.decorators import action
+from rest_framework.response import Response
 from access import scoped_sites,is_company_admin
 from .models import ConstructionSite,SiteAssignment
 from .serializers import ConstructionSiteSerializer,SiteAssignmentSerializer
@@ -17,6 +19,11 @@ class ConstructionSiteViewSet(viewsets.ModelViewSet):
     def perform_create(self,serializer):serializer.save(created_by=self.request.user)
 class SiteAssignmentViewSet(viewsets.ModelViewSet):
     serializer_class=SiteAssignmentSerializer;permission_classes=[permissions.IsAuthenticated];filterset_fields=["company","construction_site","site_role","status"];http_method_names=["get","post","patch","put","head","options"]
+    @action(detail=False,methods=["get"],url_path="mine")
+    def mine(self,request):
+        """Return only the authenticated user's site assignments."""
+        qs=SiteAssignment.objects.select_related("user","company","construction_site").filter(user=request.user).order_by("company__company_name","construction_site__site_name","id")
+        return Response(self.get_serializer(qs,many=True).data)
     def get_queryset(self):
         if getattr(self,"swagger_fake_view",False):return SiteAssignment.objects.none()
         qs=SiteAssignment.objects.select_related("user","company","construction_site")

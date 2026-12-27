@@ -15,7 +15,7 @@ from rest_framework import permissions,serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema,OpenApiTypes,OpenApiParameter
-from access import scoped_sites
+from access import scoped_sites,active_memberships
 from sites.models import ConstructionSite
 from attendance.models import Attendance
 from workers.models import Worker
@@ -28,8 +28,23 @@ class DashboardView(APIView):
     permission_classes=[permissions.IsAuthenticated]
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self,request):
-        sites=scoped_sites(request.user);site_ids=sites.values("id");attendance=Attendance.objects.filter(construction_site_id__in=site_ids);inv=Inventory.objects.filter(site_id__in=site_ids);issues=Issue.objects.filter(construction_site_id__in=site_ids);insp=Inspection.objects.filter(construction_site_id__in=site_ids);updates=ConstructionProgress.objects.filter(construction_site_id__in=site_ids)
-        return Response({"accessible_sites":sites.count(),"active_sites":sites.filter(status="ACTIVE").count(),"workers":Worker.objects.filter(assigned_site_id__in=site_ids,employment_status="ACTIVE").count(),"attendance":{"records":attendance.count(),"present_or_late":attendance.filter(status__in=["PRESENT","LATE"]).count(),"percentage":round(attendance.filter(status__in=["PRESENT","LATE"]).count()*100/attendance.count(),2) if attendance.exists() else 0},"low_stock_materials":list(inv.filter(current_quantity__lt=F("minimum_stock_level")).values("id","material__name","site__site_name","current_quantity","minimum_stock_level")),"open_issues":issues.filter(status__in=["OPEN","IN_PROGRESS"]).count(),"inspections":{"total":insp.count(),"requested":insp.filter(inspection_status="REQUESTED").count(),"changes_required":insp.filter(inspection_status="CHANGES_REQUIRED").count()},"progress":{"updates":updates.count(),"average_latest_percentage":self.latest_average(updates)}})
+        sites=scoped_sites(request.user)
+        try:
+            company_id=request.query_params.get("company");site_id=request.query_params.get("site")
+            if company_id:sites=sites.filter(company_id=int(company_id))
+            if site_id:sites=sites.filter(pk=int(site_id))
+        except (TypeError,ValueError):return Response({"detail":"Company and site filters must be integer IDs."},status=400)
+        site_ids=sites.values("id");attendance=Attendance.objects.filter(construction_site_id__in=site_ids);inv=Inventory.objects.filter(site_id__in=site_ids);issues=Issue.objects.filter(construction_site_id__in=site_ids);insp=Inspection.objects.filter(construction_site_id__in=site_ids);updates=ConstructionProgress.objects.filter(construction_site_id__in=site_ids)
+        roles=set(active_memberships(request.user).values_list("role",flat=True))
+        roles.update(request.user.site_assignments.filter(status="ACTIVE").values_list("site_role",flat=True))
+        worker_only=bool(roles) and roles=={"WORKER"}
+        if worker_only:
+            attendance=attendance.filter(worker__account=request.user)
+            inv=inv.none();issues=issues.none();insp=insp.none();updates=updates.none()
+            worker_count=Worker.objects.filter(assigned_site_id__in=site_ids,account=request.user,employment_status="ACTIVE").count()
+        else:
+            worker_count=Worker.objects.filter(assigned_site_id__in=site_ids,employment_status="ACTIVE").count()
+        return Response({"accessible_sites":sites.count(),"active_sites":sites.filter(status="ACTIVE").count(),"workers":worker_count,"attendance":{"records":attendance.count(),"present_or_late":attendance.filter(status__in=["PRESENT","LATE"]).count(),"percentage":round(attendance.filter(status__in=["PRESENT","LATE"]).count()*100/attendance.count(),2) if attendance.exists() else 0},"low_stock_materials":list(inv.filter(current_quantity__lt=F("minimum_stock_level")).values("id","material__name","site__site_name","current_quantity","minimum_stock_level")),"open_issues":issues.filter(status__in=["OPEN","IN_PROGRESS"]).count(),"inspections":{"total":insp.count(),"requested":insp.filter(inspection_status="REQUESTED").count(),"changes_required":insp.filter(inspection_status="CHANGES_REQUIRED").count()},"progress":{"updates":updates.count(),"average_latest_percentage":self.latest_average(updates)}})
     @staticmethod
     def latest_average(qs):
         latest=[]
@@ -45,6 +60,11 @@ class ReportExportView(APIView):
     def get(self,request,report_type):
         allowed={"attendance","inventory","consumption","progress","issues","inspections","sites"}
         if report_type not in allowed:return Response({"detail":"Unsupported report type."},status=404)
+        if not request.user.is_superuser:
+            roles=set(active_memberships(request.user).values_list("role",flat=True))
+            roles.update(request.user.site_assignments.filter(status="ACTIVE").values_list("site_role",flat=True))
+            report_roles={"attendance":{"COMPANY_ADMIN","CIVIL_ENGINEER","SITE_ENGINEER","SITE_SUPERVISOR"},"inventory":{"COMPANY_ADMIN","CIVIL_ENGINEER","SITE_ENGINEER","SITE_SUPERVISOR","STOREKEEPER"},"consumption":{"COMPANY_ADMIN","CIVIL_ENGINEER","SITE_ENGINEER","SITE_SUPERVISOR","STOREKEEPER"},"progress":{"COMPANY_ADMIN","CIVIL_ENGINEER","SITE_ENGINEER","SITE_SUPERVISOR"},"issues":{"COMPANY_ADMIN","CIVIL_ENGINEER","SITE_ENGINEER","SITE_SUPERVISOR"},"inspections":{"COMPANY_ADMIN","CIVIL_ENGINEER","SITE_ENGINEER","INSPECTOR"},"sites":{"COMPANY_ADMIN","CIVIL_ENGINEER","SITE_ENGINEER"}}
+            if not roles.intersection(report_roles[report_type]):return Response({"detail":"Your role cannot export this report."},status=403)
         fmt=request.query_params.get("format","csv").lower()
         if fmt not in {"csv","xlsx","pdf"}:return Response({"format":["Choose csv, xlsx, or pdf."]},status=400)
         try:dataset=self.dataset(request,report_type)

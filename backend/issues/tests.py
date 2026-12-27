@@ -22,3 +22,8 @@ class IssueHistoryApiTests(APITestCase):
         self.client.patch(f"/api/v1/issues/{self.issue.pk}/",{"status":"IN_PROGRESS"},format="json");res=self.client.get(f"/api/v1/issues/{self.issue.pk}/history/");self.assertEqual(res.status_code,200);self.assertEqual(res.data[0]["new_status"],"IN_PROGRESS")
     def test_unauthorized_user_cannot_read_history_and_entries_are_read_only(self):
         self.client.patch(f"/api/v1/issues/{self.issue.pk}/",{"status":"IN_PROGRESS"},format="json");history=self.issue.status_history.get();other=User.objects.create_user(email="no-access@example.com",password="Password-897!a");self.client.force_authenticate(other);self.assertEqual(self.client.get(f"/api/v1/issues/{self.issue.pk}/history/").status_code,404);self.assertEqual(self.client.patch(f"/api/v1/issue-status-history/{history.pk}/",{"comments":"overwrite"},format="json").status_code,405)
+
+    def test_issue_cannot_be_assigned_to_a_user_outside_its_company(self):
+        outsider=User.objects.create_user(email="issue-outsider@example.com",password="Password-897!a")
+        response=self.client.patch(f"/api/v1/issues/{self.issue.pk}/",{"assigned_to":outsider.pk},format="json")
+        self.assertEqual(response.status_code,400)

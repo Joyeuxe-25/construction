@@ -26,6 +26,11 @@ class CompanyViewSet(viewsets.ModelViewSet):
 
 class MembershipViewSet(viewsets.ModelViewSet):
     serializer_class=MembershipSerializer;permission_classes=[permissions.IsAuthenticated];http_method_names=["get","post","patch","put","head","options"]
+    @action(detail=False,methods=["get"],url_path="mine")
+    def mine(self,request):
+        """Return only the authenticated user's memberships across companies."""
+        qs=CompanyMembership.objects.select_related("user","company").filter(user=request.user).order_by("company__company_name","id")
+        return Response(self.get_serializer(qs,many=True).data)
     def get_queryset(self):
         if getattr(self,"swagger_fake_view",False):return CompanyMembership.objects.none()
         qs=CompanyMembership.objects.select_related("user","company").filter(company_id__in=company_ids(self.request.user))

@@ -1,5 +1,5 @@
 from rest_framework import viewsets,permissions
-from access import scoped_sites,can_manage_site
+from access import scoped_sites_for_roles,can_manage_site
 from .models import ConstructionProgress
 from .serializers import ConstructionProgressSerializer
 from notifications.services import notify
@@ -7,8 +7,8 @@ class ProgressViewSet(viewsets.ModelViewSet):
     serializer_class=ConstructionProgressSerializer;permission_classes=[permissions.IsAuthenticated];filterset_fields=["construction_site","stage","update_date"];ordering_fields=["update_date","completion_percentage"];http_method_names=["get","post","patch","put","head","options"]
     def get_queryset(self):
         if getattr(self,"swagger_fake_view",False):return ConstructionProgress.objects.none()
-        return ConstructionProgress.objects.select_related("construction_site").filter(construction_site__in=scoped_sites(self.request.user))
-    def _may_write(self,site):return self.request.user.is_superuser or can_manage_site(self.request.user,site,["COMPANY_ADMIN","SITE_ENGINEER"])
+        return ConstructionProgress.objects.select_related("construction_site").filter(construction_site__in=scoped_sites_for_roles(self.request.user,["CIVIL_ENGINEER","SITE_ENGINEER","SITE_SUPERVISOR"]))
+    def _may_write(self,site):return self.request.user.is_superuser or can_manage_site(self.request.user,site,["COMPANY_ADMIN","SITE_ENGINEER","SITE_SUPERVISOR"])
     def perform_create(self,serializer):
         site=serializer.validated_data["construction_site"]
         if not self._may_write(site):self.permission_denied(self.request)

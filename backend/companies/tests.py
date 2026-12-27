@@ -48,3 +48,18 @@ class InvitationApiTests(APITestCase):
         self.create_invite();token=self.token_from_email();wrong=User.objects.create_user(email="wrong@example.com",password="Password-897!a");self.client.force_authenticate(wrong);self.assertEqual(self.client.post("/api/v1/invitations/accept/",{"token":token},format="json").status_code,400)
     def test_resend_rotates_token_and_check_reports_validity(self):
         self.create_invite();inv=CompanyInvitation.objects.get(email="new@example.com");old=self.token_from_email();self.client.post(f"/api/v1/invitations/{inv.pk}/resend/");new=self.token_from_email();self.assertNotEqual(old,new);self.client.force_authenticate(None);self.assertEqual(self.client.get("/api/v1/invitations/check/",{"token":old}).data["valid"],False);self.assertEqual(self.client.get("/api/v1/invitations/check/",{"token":new}).data["valid"],True)
+
+class MembershipSelfServiceApiTests(APITestCase):
+    def test_mine_returns_only_authenticated_users_memberships_across_companies(self):
+        user=User.objects.create_user(email="multi-member@example.com",password="Password-897!a")
+        other=User.objects.create_user(email="other-member@example.com",password="Password-897!a")
+        company_a=Company.objects.create(company_name="A",created_by=user)
+        company_b=Company.objects.create(company_name="B",created_by=other)
+        CompanyMembership.objects.create(user=user,company=company_a,role="CIVIL_ENGINEER")
+        CompanyMembership.objects.create(user=user,company=company_b,role="SITE_ENGINEER")
+        CompanyMembership.objects.create(user=other,company=company_a,role="COMPANY_ADMIN")
+        self.client.force_authenticate(user)
+        response=self.client.get("/api/v1/memberships/mine/")
+        self.assertEqual(response.status_code,200)
+        self.assertEqual({row["company"] for row in response.data},{company_a.pk,company_b.pk})
+        self.assertTrue(all(row["user"]==user.pk for row in response.data))

@@ -3,7 +3,7 @@ from django.db import transaction
 from rest_framework import viewsets,permissions
 from rest_framework.response import Response
 from rest_framework.decorators import action
-from access import scoped_sites,can_manage_site
+from access import scoped_sites_for_roles,can_manage_site
 from .models import Issue,IssueStatusHistory
 from .serializers import IssueSerializer,IssueStatusHistorySerializer
 from notifications.services import notify
@@ -11,7 +11,7 @@ class IssueViewSet(viewsets.ModelViewSet):
     serializer_class=IssueSerializer;permission_classes=[permissions.IsAuthenticated];filterset_fields=["company","construction_site","status","priority","category"];search_fields=["title","description"];ordering_fields=["reported_at","priority","status"];http_method_names=["get","post","patch","put","head","options"]
     def get_queryset(self):
         if getattr(self,"swagger_fake_view",False):return Issue.objects.none()
-        return Issue.objects.select_related("company","construction_site","reported_by","assigned_to").filter(construction_site__in=scoped_sites(self.request.user))
+        return Issue.objects.select_related("company","construction_site","reported_by","assigned_to").filter(construction_site__in=scoped_sites_for_roles(self.request.user,["CIVIL_ENGINEER","SITE_ENGINEER","SITE_SUPERVISOR"]))
     def perform_create(self,serializer):
         site=serializer.validated_data["construction_site"]
         if not self.request.user.is_superuser and not can_manage_site(self.request.user,site,["COMPANY_ADMIN","SITE_ENGINEER","SITE_SUPERVISOR"]):self.permission_denied(self.request)

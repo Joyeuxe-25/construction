@@ -1,10 +1,11 @@
 from django.utils import timezone
 from django.db import transaction
+from django.db.models import Q
 from rest_framework import viewsets,permissions
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
-from access import scoped_sites,can_manage_site
+from access import scoped_sites_for_roles,active_memberships,can_manage_site
 from .models import Inspection,InspectionStatusHistory
 from .serializers import InspectionSerializer,InspectionStatusHistorySerializer
 from notifications.services import notify
@@ -12,9 +13,10 @@ class InspectionViewSet(viewsets.ModelViewSet):
     serializer_class=InspectionSerializer;permission_classes=[permissions.IsAuthenticated];filterset_fields=["company","construction_site","inspection_status","inspector","requested_date"];search_fields=["inspection_type","findings"];ordering_fields=["requested_date","scheduled_date","created_at"];http_method_names=["get","post","patch","put","head","options"]
     def get_queryset(self):
         if getattr(self,"swagger_fake_view",False):return Inspection.objects.none()
-        qs=Inspection.objects.select_related("company","construction_site","requested_by","inspector").filter(construction_site__in=scoped_sites(self.request.user))
-        if self.request.user.company_memberships.filter(role="INSPECTOR",status="ACTIVE").exists():qs=qs.filter(inspector=self.request.user)
-        return qs
+        user=self.request.user
+        engineer_sites=scoped_sites_for_roles(user,["CIVIL_ENGINEER","SITE_ENGINEER"])
+        inspector_companies=active_memberships(user).filter(role="INSPECTOR").values("company_id")
+        return Inspection.objects.select_related("company","construction_site","requested_by","inspector").filter(Q(construction_site__in=engineer_sites)|Q(inspector=user,company_id__in=inspector_companies)).distinct()
     def perform_create(self,serializer):
         site=serializer.validated_data["construction_site"]
         if not self.request.user.is_superuser and not can_manage_site(self.request.user,site,["COMPANY_ADMIN","CIVIL_ENGINEER","SITE_ENGINEER"]):self.permission_denied(self.request)
@@ -43,6 +45,7 @@ class InspectionHistoryViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class=InspectionStatusHistorySerializer;permission_classes=[permissions.IsAuthenticated]
     def get_queryset(self):
         if getattr(self,"swagger_fake_view",False):return InspectionStatusHistory.objects.none()
-        qs=InspectionStatusHistory.objects.select_related("inspection","changed_by").filter(inspection__construction_site__in=scoped_sites(self.request.user))
-        if self.request.user.company_memberships.filter(role="INSPECTOR",status="ACTIVE").exists():qs=qs.filter(inspection__inspector=self.request.user)
-        return qs
+        user=self.request.user
+        engineer_sites=scoped_sites_for_roles(user,["CIVIL_ENGINEER","SITE_ENGINEER"])
+        inspector_companies=active_memberships(user).filter(role="INSPECTOR").values("company_id")
+        return InspectionStatusHistory.objects.select_related("inspection","changed_by").filter(Q(inspection__construction_site__in=engineer_sites)|Q(inspection__inspector=user,inspection__company_id__in=inspector_companies)).distinct()
